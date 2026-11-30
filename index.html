@@ -532,7 +532,7 @@ function submitOut(oid,d){
 }
 function receiveCard(id,ho){
   if(ho.inAt) return h('div',{class:'card stack'},h('span',{class:'pill'},'تم الاستلام '+fmtT(ho.inAt)+' · '+ho.inName),receiveSummary(ho));
-  var d=S.draft['in'+id]=S.draft['in'+id]||{checks:{},note:''};
+  var d=S.draft['in'+id]=S.draft['in'+id]||{checks:{},note:'',verify:{}};
   var re=function(){rerender(true)};
   var items=itemsOf();
   return h('div',{class:'card stack'},
@@ -549,8 +549,16 @@ function receiveCard(id,ho){
         h('input',{class:'inp',placeholder:c.s==='miss'?'اكتب المشكلة (مطلوب)':'تعليق (اختياري)',value:c.c,oninput:function(e){c.c=e.target.value}}),
         photoBox(c.p,re));
     }),
+    verifyBlock(ho,d),
     h('label',{class:'f'},'ملاحظاتك على الشيفت اللي قبلك',h('textarea',{class:'inp',oninput:function(e){d.note=e.target.value}},d.note)),
     h('button',{class:'btn primary',disabled:!S.canWrite||S.uploading>0,onclick:function(){submitIn(id,d)}},'تأكيد الاستلام'));
+}
+function verifyBlock(ho,d){
+  var sh=ho.dir==='m2n'?'m':'n';
+  var ts=(sh==='m'?S.cfg.morning:S.cfg.night).slice().sort(function(a,b){return taskStart(ho.date,sh,a.t)-taskStart(ho.date,sh,b.t)});
+  return h('div',{class:'stack hi'},h('strong',null,'راجع مهام الشيفت اللي قبلك'),
+    h('div',{class:'muted'},'علّم على اللي اتعمل فعلًا بس. اللي ما اتعملش سيبه من غير علامة.'),
+    ts.map(function(t){return h('label',{class:'row'},h('input',{type:'checkbox',checked:!!d.verify[t.id],onchange:function(e){d.verify[t.id]=e.target.checked}}),h('span',{class:'grow'},t.t+' — '+t.title))}));
 }
 function receiveSummary(ho){
   var items=itemsOf();
@@ -564,7 +572,7 @@ function submitIn(id,d){
     if(!c||!c.s){toast('اختار حالة كل بند: "'+items[i].title+'"');return}
     if(c.s==='miss'&&!(c.c||'').trim()&&!(c.p||[]).length){toast('اكتب المشكلة أو ارفع صورة للبند: "'+items[i].title+'"');return}}
   var s=S.session,ho=S.hos[id];
-  patchHo(id,ho.date,ho.dir,{inUser:s.username,inName:s.name,inAt:iso(),checks:d.checks,inNote:d.note}).then(function(ok){if(ok){toast('تم تسجيل الاستلام');delete S.draft['in'+id];rerender(true)}});
+  patchHo(id,ho.date,ho.dir,{inUser:s.username,inName:s.name,inAt:iso(),checks:d.checks,inNote:d.note,verified:Object.keys(d.verify||{}).filter(function(k){return d.verify[k]}).reduce(function(o,k){o[k]=true;return o},{})}).then(function(ok){if(ok){toast('تم تسجيل الاستلام');delete S.draft['in'+id];rerender(true)}});
 }
 
 /* ---------- alerts (no dismiss, only acknowledge) ---------- */
@@ -628,6 +636,19 @@ function shiftReport(sh){
   var noAck=ts.filter(function(t){return !acks[t.id]&&!done[t.id]});
   return {docs:docs,ts:ts,done:done,acks:acks,missed:missed,late:late,noAck:noAck,n:ts.filter(function(t){return done[t.id]}).length,who:docs.map(function(d){return d.name+' (دخل '+fmtT(d.loginAt)+')'}).join('، ')};
 }
+function mismatch(dir,ho){
+  var sh=dir==='m2n'?'m':'n',r=shiftReport(sh),ver=(ho&&ho.verified)||{};
+  return {r:r,claimedOnly:r.ts.filter(function(t){return r.done[t.id]&&!ver[t.id]}),verifiedOnly:r.ts.filter(function(t){return !r.done[t.id]&&ver[t.id]}),agree:r.ts.filter(function(t){return r.done[t.id]&&ver[t.id]}).length};
+}
+function mismatchBlock(dir,ho){
+  if(!ho.inAt) return null;
+  var m=mismatch(dir,ho);
+  if(!m.r.docs.length) return h('div',{class:'banner bad'},'مفيش موظف سجّل دخول في الشيفت ده، والمستلم راجع المهام.');
+  return h('div',{class:'stack'},
+    h('div',{class:'muted'},'مطابقة المهام: '+m.agree+' اتأكدت من الطرفين'),
+    m.claimedOnly.length?h('div',{class:'banner bad'},h('div',null,'سجّلها المسلّم ومحدش أكدها ('+m.claimedOnly.length+'):'),h('ul',null,m.claimedOnly.map(function(t){return h('li',null,t.t+' — '+t.title)}))):null,
+    m.verifiedOnly.length?h('div',{class:'banner'},h('div',null,'المستلم قال اتعملت والمسلّم ما سجّلهاش ('+m.verifiedOnly.length+'):'),h('ul',null,m.verifiedOnly.map(function(t){return h('li',null,t.t+' — '+t.title)}))):null);
+}
 function hoReport(dir){
   var ho=S.rep.hos.filter(function(x){return x.dir===dir})[0];
   var items=S.cfg.items,bad=[];
@@ -644,7 +665,7 @@ function reportText(){
   [['m2n','تسليم المورنينج للنايت'],['n2m','تسليم النايت للمورنينج']].forEach(function(p){var r=hoReport(p[0]);
     L.push('');L.push(p[1]+': '+(r.ho&&r.ho.outAt?('سلّم '+r.ho.outName+' '+fmtT(r.ho.outAt)):'ما اتسلمش'));
     if(r.ho&&r.ho.outAt){L.push(r.ho.inAt?('استلم '+r.ho.inName+' '+fmtT(r.ho.inAt)):'لسه ما اتستلمش');if(r.ho.cash!==''&&r.ho.cash!=null) L.push('الكاش المكتوب: '+r.ho.cash);
-      if(r.bad.length) L.push('بنود مش مظبوطة: '+r.bad.join('، '));if(r.ho.outNote) L.push('ملاحظة المسلّم: '+r.ho.outNote);if(r.ho.inNote) L.push('ملاحظة المستلم: '+r.ho.inNote)}
+      if(r.bad.length) L.push('بنود مش مظبوطة: '+r.bad.join('، '));if(r.ho.inAt){var mm=mismatch(p[0],r.ho);if(mm.claimedOnly.length) L.push('مهام سجّلها المسلّم ومحدش أكدها: '+mm.claimedOnly.length);if(mm.verifiedOnly.length) L.push('مهام أكدها المستلم ولم يسجلها المسلّم: '+mm.verifiedOnly.length)}if(r.ho.outNote) L.push('ملاحظة المسلّم: '+r.ho.outNote);if(r.ho.inNote) L.push('ملاحظة المستلم: '+r.ho.inNote)}
   });
   return L.join('\n');
 }
@@ -664,6 +685,7 @@ function hoCard(dir,title){
   return h('div',{class:'card stack'},h('h2',null,title),
     h('div',{class:'muted'},'سلّم: '+ho.outName+' الساعة '+fmtT(ho.outAt)+(ho.cash!==''&&ho.cash!=null?' · الكاش: '+ho.cash:'')),
     r.notDel.length?h('div',{class:'banner'},'بنود المسلّم ما علّمش عليها: '+r.notDel.join('، ')):null,
+    mismatchBlock(dir,ho),
     ho.inAt?h('div',{class:'muted'},'استلم: '+ho.inName+' الساعة '+fmtT(ho.inAt)):h('div',{class:'banner bad'},'لسه ما اتستلمش'),
     r.bad.length?h('div',{class:'banner bad'},'بنود مش مظبوطة: '+r.bad.join('، ')):(ho.inAt?h('div',{class:'banner ok'},'كل البنود اتستلمت مظبوطة'):null),
     ho.outNote?h('div',null,h('strong',null,'ملاحظة المسلّم: '),ho.outNote):null,
