@@ -634,10 +634,10 @@ function loadReport(){
   })}));
 }
 function managerView(){
-  var tabs=[['report','التقرير اليومي'],['staff','الموظفين'],['sched','الجدول'],['set','الإعدادات']];
+  var tabs=[['report','التقرير اليومي'],['track','المتابعة'],['staff','الموظفين'],['sched','الجدول'],['set','الإعدادات']];
   var head=h('div',{class:'top'},h('div',null,h('h1',null,'لوحة المدير'),h('div',{class:'muted'},S.session.name)),h('button',{class:'btn small',onclick:logout},'خروج'));
   var nav=h('div',{class:'tabs'},tabs.map(function(t){return h('button',{class:'tab'+(S.mtab===t[0]?' on':''),onclick:function(){S.mtab=t[0];rerender(true)}},t[1])}));
-  var body=S.mtab==='report'?reportTab():S.mtab==='staff'?staffTab():S.mtab==='sched'?schedTab():settingsTab();
+  var body=S.mtab==='report'?reportTab():S.mtab==='track'?trackTab():S.mtab==='staff'?staffTab():S.mtab==='sched'?schedTab():settingsTab();
   return h('div',{class:'wrap wide'},head,nav,h('div',{class:'stack'},body));
 }
 function shiftReport(sh){
@@ -731,6 +731,57 @@ function reportTab(){
     shiftCard('m'),hoCard('m2n','تسليم المورنينج للنايت'),shiftCard('n'),hoCard('n2m','تسليم النايت للمورنينج (يتستلم الصبح)'),
     h('div',{class:'card'},h('strong',null,'نص التقرير'),h('pre',{style:'white-space:pre-wrap;font-family:inherit;margin:8px 0 0'},txt))
   ];
+}
+function pcl(p){return p>=90?'':p>=70?' warn':' bad'}
+function loadTrack(){
+  var T=S.trk;T.loading=true;
+  var to=ymd(new Date()),from=ymd(addDays(new Date(),-(T.days-1)));
+  Promise.all([sb.from('shifts').select('*').gte('date',from).lte('date',to),sb.from('handovers').select('*').gte('date',from).lte('date',to)]).then(function(r){
+    T.loading=false;
+    if(r[0].error||r[1].error){toast('تعذر تحميل المتابعة');T.rows=[];T.hos={};rerender(true);return}
+    T.rows=r[0].data.map(shiftN);T.hos={};r[1].data.forEach(function(x){T.hos[x.id]=hoN(x)});rerender(true);
+  });
+}
+function trkStat(row){
+  var ts=row.sh==='m'?S.cfg.morning:S.cfg.night,total=ts.length;
+  var done=ts.filter(function(t){return row.done[t.id]}).length;
+  var ho=S.trk.hos[row.date+'_'+(row.sh==='m'?'m2n':'n2m')];
+  var rev=!!(ho&&ho.inAt),ver=(ho&&ho.verified)||{};
+  var conf=rev?ts.filter(function(t){return row.done[t.id]&&ver[t.id]==='ok'}).length:0;
+  var den=rev?ts.filter(function(t){return row.done[t.id]&&ver[t.id]==='no'}).length:0;
+  return {total:total,done:done,pct:total?Math.round(done*100/total):0,rev:rev,conf:conf,confPct:rev&&total?Math.round(conf*100/total):null,den:den};
+}
+function trackTab(){
+  var T=S.trk=S.trk||{days:7,rows:null,hos:null,loading:false};
+  if(!T.rows&&!T.loading) loadTrack();
+  var sel=h('div',{class:'card row'},[[7,'آخر 7 أيام'],[14,'آخر 14 يوم'],[30,'آخر 30 يوم']].map(function(o){return h('button',{class:'btn small'+(T.days===o[0]?' primary':''),onclick:function(){T.days=o[0];T.rows=null;rerender(true)}},o[1])}),h('button',{class:'btn small',onclick:function(){T.rows=null;rerender(true)}},'تحديث'));
+  if(!T.rows) return [sel,h('div',{class:'card muted'},'جاري التحميل...')];
+  var by={};
+  T.rows.forEach(function(r){var st=trkStat(r),e=by[r.user]=by[r.user]||{name:r.name,n:0,sum:0,cn:0,csum:0,den:0};e.n++;e.sum+=st.pct;e.den+=st.den;if(st.confPct!=null){e.cn++;e.csum+=st.confPct}});
+  var emps=Object.keys(by).map(function(k){return by[k]}).sort(function(a,b){return b.sum/b.n-a.sum/a.n});
+  var summary=h('div',{class:'card stack'},h('h2',null,'ملخص الموظفين'),
+    emps.length?h('div',{class:'scroll'},h('table',null,
+      h('tr',null,h('th',null,'الموظف'),h('th',null,'شيفتات'),h('th',null,'نسبة التنفيذ'),h('th',null,'المؤكد من المستلم'),h('th',null,'مهام أنكرها المستلم')),
+      emps.map(function(e){var a=Math.round(e.sum/e.n);return h('tr',null,h('td',null,e.name),h('td',null,e.n),h('td',null,h('span',{class:'pill'+pcl(a)},a+'%')),h('td',null,e.cn?Math.round(e.csum/e.cn)+'%':'—'),h('td',null,e.den))}))):h('div',{class:'muted'},'مفيش شيفتات متسجلة في الفترة دي.'));
+  var now=new Date(),today=ymd(now),days=[];
+  for(var i=0;i<T.days;i++){
+    (function(d){
+      var parts=['m','n'].map(function(sh){
+        var rows=T.rows.filter(function(r){return r.date===d&&r.sh===sh});
+        var label=SHN[sh];
+        if(!rows.length){
+          var notYet=d===today&&((sh==='m'&&now.getHours()<9)||(sh==='n'&&now.getHours()<17));
+          return h('div',{class:'row'},h('strong',{class:'grow'},label),notYet?h('span',{class:'pill gray'},'لسه'):h('span',{class:'pill bad'},'محدش سجّل دخول'));
+        }
+        return rows.map(function(r){var st=trkStat(r);
+          return h('div',{class:'row'},h('strong',null,label),h('span',{class:'grow'},r.name),
+            h('span',{class:'pill'+pcl(st.pct)},st.pct+'%'),
+            h('span',{class:'tiny'},st.done+' من '+st.total+(st.rev?' · مؤكد '+st.conf:'')+(st.den?' · أنكر '+st.den:'')))})
+      });
+      days.push(h('div',{class:'card stack'},h('div',{class:'row'},h('h3',{class:'grow'},d),h('button',{class:'btn small',onclick:function(){S.repDate=d;S.mtab='report';loadReport();rerender(true)}},'فتح التقرير')),parts));
+    })(ymd(addDays(now,-i)));
+  }
+  return [sel,summary].concat(days);
 }
 function staffTab(){
   if(!S.users){
