@@ -726,7 +726,7 @@ function resetBox(u){
     h('button',{class:'btn small',onclick:function(){S.draft.reset=null;rerender(true)}},'إلغاء'));
 }
 function schedTab(){
-  if(!S.editSched) S.editSched=JSON.parse(JSON.stringify({morning:S.cfg.morning,night:S.cfg.night,items:S.cfg.items}));
+  if(!S.editSched) S.editSched=JSON.parse(JSON.stringify({morning:S.cfg.morning,night:S.cfg.night,items:S.cfg.items,weekly:S.cfg.weekly||{}}));
   var E=S.editSched;
   function list(key,title,withTime){
     return h('div',{class:'card stack'},h('h2',null,title),
@@ -738,6 +738,23 @@ function schedTab(){
       }),
       h('button',{class:'btn small',onclick:function(){E[key].push(withTime?{id:uid('x'),t:'12:00',title:''}:{id:uid('i'),title:''});rerender(true)}},'إضافة'));
   }
+  function weeklyEditor(){
+    var W=E.weekly;
+    return h('div',{class:'card stack'},h('h2',null,'النظافة الأسبوعية'),
+      [6,0,1,2,3,4,5].map(function(d){
+        W[d]=W[d]||{m:[],n:[]};
+        return h('details',{open:S.wkOpen===d?true:null,ontoggle:function(e){if(e.target.open) S.wkOpen=d}},h('summary',null,DAYN[d]),
+          [['m','مورنينج'],['n','نايت']].map(function(sh){
+            var arr=W[d][sh[0]];
+            return h('div',{class:'stack',style:'margin:8px 0'},h('strong',null,sh[1]),
+              arr.map(function(x,i){return h('div',{class:'row',style:'align-items:flex-start'},
+                h('select',{class:'inp',style:'width:96px',onchange:function(e){x[0]=e.target.value}},['بار','صالة'].map(function(a){var o=h('option',{value:a},a);if(a===x[0]) o.selected=true;return o})),
+                h('input',{class:'inp grow',value:x[1],oninput:function(e){x[1]=e.target.value}}),
+                h('button',{class:'btn small bad','aria-label':'حذف',onclick:function(){arr.splice(i,1);rerender(true)}},'حذف'))}),
+              h('button',{class:'btn small',onclick:function(){arr.push(['بار','']);S.wkOpen=d;rerender(true)}},'إضافة'))
+          }));
+      }));
+  }
   return [
     h('div',{class:'banner'},'التعديل بيسري من الشيفت الجاي. المهام اللي اتسجلت قبل كده في التقارير القديمة بتتحسب على الجدول الحالي.'),
     list('morning','مهام المورنينج',true),list('night','مهام النايت (الساعات 00:00 لـ 08:59 بتعتبر بعد نص الليل)',true),list('items','بنود التسليم والاستلام',false),
@@ -745,14 +762,13 @@ function schedTab(){
       h('button',{class:'btn primary',onclick:function(){
         var bad=E.morning.concat(E.night,E.items).some(function(t){return !(t.title||'').trim()});
         if(bad){toast('فيه بند فاضي');return}
-        var cfg=Object.assign({},S.cfg,{morning:E.morning,night:E.night,items:E.items});
+        var wk={};Object.keys(E.weekly).forEach(function(d){wk[d]={m:E.weekly[d].m.filter(function(x){return (x[1]||'').trim()}),n:E.weekly[d].n.filter(function(x){return (x[1]||'').trim()})}});
+        var cfg=Object.assign({},S.cfg,{morning:E.morning,night:E.night,items:E.items,weekly:wk});
         saveCfg(cfg).then(function(ok){if(ok){S.editSched=null;toast('تم حفظ الجدول');rerender(true)}});
       }},'حفظ الجدول'),
       h('button',{class:'btn',onclick:function(){S.editSched=null;rerender(true)}},'تراجع عن التعديلات'),
-      h('button',{class:'btn bad',onclick:function(){var d=defaults();S.editSched={morning:d.morning,night:d.night,items:d.items};rerender(true);toast('اتحمل الجدول الافتراضي. اضغط حفظ لو عايز تعتمده.')}},'الجدول الافتراضي')),
-    h('div',{class:'card stack'},h('h2',null,'النظافة الأسبوعية (للعرض)'),h('div',{class:'scroll'},h('table',null,
-      h('tr',null,h('th',null,'اليوم'),h('th',null,'مورنينج'),h('th',null,'نايت')),
-      [6,0,1,2,3,4,5].map(function(d){var w=S.cfg.weekly[d]||{m:[],n:[]};return h('tr',null,h('td',null,DAYN[d]),h('td',null,w.m.map(function(x){return h('div',null,x[0]+': '+x[1])})),h('td',null,w.n.map(function(x){return h('div',null,x[0]+': '+x[1])})))}))))
+      h('button',{class:'btn bad',onclick:function(){var d=defaults();S.editSched={morning:d.morning,night:d.night,items:d.items,weekly:d.weekly};rerender(true);toast('اتحمل الجدول الافتراضي. اضغط حفظ لو عايز تعتمده.')}},'الجدول الافتراضي')),
+    weeklyEditor()
   ];
 }
 function settingsTab(){
