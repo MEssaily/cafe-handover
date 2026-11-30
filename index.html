@@ -257,6 +257,10 @@ function startSession(){
     S.prevNight=rows.filter(function(x){return x.date===prevDate()&&x.sh==='n'});
     rerender();
   })}));
+  S.subs.push(watch('extra_tasks',function(){return sb.from('extra_tasks').select('*').eq('date',s.date).then(function(r){
+    if(r.error){onErr(r.error);return}
+    S.extras=(r.data||[]).filter(function(x){return !x.shift||x.shift===s.sh});rerender();
+  })}));
   S.subs.push(watch('handovers',function(){return sb.from('handovers').select('*').in('date',[s.date,prevDate()]).then(function(r){
     if(r.error){onErr(r.error);return}
     S.hos={};(r.data||[]).forEach(function(d){S.hos[d.id]=hoN(d)});rerender();
@@ -267,7 +271,7 @@ function doLock(msg){
   unsubAll();
   if(S.repSub){S.repSub.forEach(function(u){try{u()}catch(e){}});S.repSub=null}
   if(S.cfgUn){S.cfgUn();S.cfgUn=null}
-  S.cfg=null;S.loadedCfg=false;S.users=null;S.session=null;S.shiftDoc=null;saveSession(null);
+  S.cfg=null;S.loadedCfg=false;S.users=null;S.extras=[];S.extraSeen={};S.session=null;S.shiftDoc=null;saveSession(null);
   try{sb.auth.signOut()}catch(e){}
   closeOv();S.loginMsg=msg||'';rerender(true);
 }
@@ -443,6 +447,9 @@ function tasksTab(){
   var nDone=list.filter(function(t){return done[t.id]}).length;
   var out=[];
   out.push(h('div',{class:'card stack'},h('div',{class:'row'},h('strong',null,'التقدم'),h('span',{class:'muted'},nDone+' من '+list.length)),h('div',{class:'bar'},h('i',{style:'width:'+(list.length?Math.round(nDone*100/list.length):0)+'%'}))));
+  if((S.extras||[]).length) out.push(h('div',{class:'card stack'},h('h2',null,'مهام إضافية ليك النهارده'),
+    S.extras.map(function(x){return h('div',{class:'hi row'},h('div',{class:'grow'},h('strong',null,x.title),x.note?h('div',{class:'muted'},x.note):null,x.done_at?h('span',{class:'pill'},'تم '+fmtT(x.done_at)):null),
+      h('button',{class:'btn small'+(x.done_at?'':' primary'),disabled:!!x.done_at||!S.canWrite,onclick:function(){markExtra(x.id)}},x.done_at?'تم':'تم التنفيذ'))})));
   if(S.session.sh==='m'&&now.getHours()*60+now.getMinutes()>=630) out.push(nightSummaryCard());
   var inn=S.hos[myInId()];
   if(inn&&inn.outAt&&!inn.inAt) out.push(h('div',{class:'banner bad'},'فيه تسليم مستني استلامك. افتح تبويب التسليم.'));
@@ -465,6 +472,7 @@ function patchShift(col,obj){return wr('shift',async function(){
   var g=await sb.from('shifts').select(col).eq('id',myKey()).single();if(g.error) throw g.error;
   var patch={};patch[col]=Object.assign({},g.data[col],obj);
   var u=await sb.from('shifts').update(patch).eq('id',myKey());if(u.error) throw u.error})}
+function markExtra(id){wr('ex'+id,function(){return sb.from('extra_tasks').update({done_at:iso()}).eq('id',id).then(function(u){if(u.error) throw u.error})})}
 function markDone(id){var o={};o[id]=iso();patchShift('done',o)}
 function ackTasks(ids){var o={};ids.forEach(function(i){o[i]=iso()});patchShift('acks',o)}
 
@@ -606,6 +614,8 @@ function tick(){
   if(now>=T.lock){doLock('اليوزر اتقفل تلقائيًا بعد ساعتين من نهاية الشيفت.');return}
   if(!S.cfg||!S.shiftDoc) return;
   if(!ovOpen()){
+    var un=(S.extras||[]).filter(function(x){return !x.seen_at&&!(S.extraSeen||{})[x.id]});
+    if(un.length){showOv('مهام إضافية ليك النهارده',h('ul',null,un.map(function(x){return h('li',null,x.title+(x.note?' — '+x.note:''))})),'استلمت',function(){S.extraSeen=S.extraSeen||{};un.forEach(function(x){S.extraSeen[x.id]=1;wr('ex'+x.id,function(){return sb.from('extra_tasks').update({seen_at:iso()}).eq('id',x.id).then(function(u){if(u.error) throw u.error})})});S.tab='tasks';rerender(true)});return}
     var acks=S.shiftDoc.acks||{},done=S.shiftDoc.done||{};
     var due=schedule().filter(function(t){var st=taskStart(S.session.date,S.session.sh,t.t);return now>=st&&now-st<=45*60000&&!acks[t.id]&&!done[t.id]});
     if(due.length){showOv('جه ميعاد مهمة',h('ul',null,due.map(function(t){return h('li',null,t.t+' — '+t.title)})),'استلمت التنبيه',function(){ackTasks(due.map(function(t){return t.id}));S.tab='tasks';rerender(true)});return}
@@ -634,10 +644,10 @@ function loadReport(){
   })}));
 }
 function managerView(){
-  var tabs=[['report','التقرير اليومي'],['track','المتابعة'],['staff','الموظفين'],['sched','الجدول'],['set','الإعدادات']];
+  var tabs=[['report','التقرير اليومي'],['track','المتابعة'],['extra','مهام إضافية'],['staff','الموظفين'],['sched','الجدول'],['set','الإعدادات']];
   var head=h('div',{class:'top'},h('div',null,h('h1',null,'لوحة المدير'),h('div',{class:'muted'},S.session.name)),h('button',{class:'btn small',onclick:logout},'خروج'));
   var nav=h('div',{class:'tabs'},tabs.map(function(t){return h('button',{class:'tab'+(S.mtab===t[0]?' on':''),onclick:function(){S.mtab=t[0];rerender(true)}},t[1])}));
-  var body=S.mtab==='report'?reportTab():S.mtab==='track'?trackTab():S.mtab==='staff'?staffTab():S.mtab==='sched'?schedTab():settingsTab();
+  var body=S.mtab==='report'?reportTab():S.mtab==='track'?trackTab():S.mtab==='extra'?extraTab():S.mtab==='staff'?staffTab():S.mtab==='sched'?schedTab():settingsTab();
   return h('div',{class:'wrap wide'},head,nav,h('div',{class:'stack'},body));
 }
 function shiftReport(sh){
@@ -731,6 +741,38 @@ function reportTab(){
     shiftCard('m'),hoCard('m2n','تسليم المورنينج للنايت'),shiftCard('n'),hoCard('n2m','تسليم النايت للمورنينج (يتستلم الصبح)'),
     h('div',{class:'card'},h('strong',null,'نص التقرير'),h('pre',{style:'white-space:pre-wrap;font-family:inherit;margin:8px 0 0'},txt))
   ];
+}
+function loadExtras(){
+  var X=S.ex;X.loading=true;
+  var from=ymd(addDays(new Date(),-7));
+  Promise.all([sb.from('extra_tasks').select('*').gte('date',from).order('date',{ascending:false}),sb.from('profiles').select('id,name,username,role,active')]).then(function(r){
+    X.loading=false;
+    if(r[0].error||r[1].error){toast('تعذر التحميل');X.rows=[];X.people=[];rerender(true);return}
+    X.rows=r[0].data;X.people=r[1].data.filter(function(p){return p.role==='employee'&&p.active});rerender(true);
+  });
+}
+function extraTab(){
+  var X=S.ex=S.ex||{rows:null,people:[],loading:false,form:{uid:'',date:ymd(new Date()),shift:'',title:'',note:''}};
+  if(!X.rows&&!X.loading) loadExtras();
+  if(!X.rows) return [h('div',{class:'card muted'},'جاري التحميل...')];
+  var f=X.form,names={};X.people.forEach(function(p){names[p.id]=p.name});
+  function opt(v,t,sel){var o=h('option',{value:v},t);if(sel) o.selected=true;return o}
+  var form=h('div',{class:'card stack'},h('h2',null,'تسجيل مهمة إضافية'),
+    h('label',{class:'f'},'الموظف',h('select',{class:'inp',onchange:function(e){f.uid=e.target.value}},[opt('','اختار موظف',!f.uid)].concat(X.people.map(function(p){return opt(p.id,p.name,f.uid===p.id)})))),
+    h('label',{class:'f'},'اليوم (تاريخ الشيفت)',h('input',{class:'inp',type:'date',value:f.date,onchange:function(e){f.date=e.target.value}})),
+    h('label',{class:'f'},'الشيفت',h('select',{class:'inp',onchange:function(e){f.shift=e.target.value}},[opt('','أي شيفت',!f.shift),opt('m','مورنينج',f.shift==='m'),opt('n','نايت',f.shift==='n')])),
+    h('label',{class:'f'},'المهمة',h('input',{class:'inp',value:f.title,oninput:function(e){f.title=e.target.value}})),
+    h('label',{class:'f'},'ملاحظة (اختياري)',h('textarea',{class:'inp',oninput:function(e){f.note=e.target.value}},f.note)),
+    h('button',{class:'btn primary',onclick:function(){
+      if(!f.uid||!f.date||!f.title.trim()){toast('اختار الموظف واليوم واكتب المهمة');return}
+      wr('exadd',function(){return sb.from('extra_tasks').insert({user_id:f.uid,date:f.date,shift:f.shift||null,title:f.title.trim(),note:f.note.trim()||null}).then(function(r){if(r.error) throw r.error})}).then(function(ok){if(ok){f.title='';f.note='';toast('تم التسجيل');X.rows=null;rerender(true)}});
+    }},'تسجيل'));
+  var list=h('div',{class:'card'},h('h2',null,'المهام الإضافية'),X.rows.length?X.rows.map(function(x){
+    var st=x.done_at?h('span',{class:'pill'},'تم '+fmtT(x.done_at)):x.seen_at?h('span',{class:'pill warn'},'شافها '+fmtT(x.seen_at)):h('span',{class:'pill gray'},'لسه ما شافهاش');
+    return h('div',{class:'hi row'},h('div',{class:'grow'},h('strong',null,x.title),h('div',{class:'muted'},(names[x.user_id]||'موظف')+' · '+x.date+' · '+(x.shift?SHN[x.shift]:'أي شيفت')),x.note?h('div',{class:'muted'},x.note):null,st),
+      h('button',{class:'btn small bad',onclick:function(){wr('exdel',function(){return sb.from('extra_tasks').delete().eq('id',x.id).then(function(r){if(r.error) throw r.error})}).then(function(ok){if(ok){X.rows=null;rerender(true)}})}},'حذف'))
+  }):h('div',{class:'muted'},'مفيش مهام إضافية متسجلة.'));
+  return [form,list];
 }
 function pcl(p){return p>=90?'':p>=70?' warn':' bad'}
 function loadTrack(){
