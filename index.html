@@ -427,7 +427,8 @@ function needsAction(){
   var now=new Date(),T=times(),out=S.hos[myOutId()],inn=S.hos[myInId()];
   var needOut=now>=T.handover&&!(out&&out.outAt);
   var needIn=inn&&inn.outAt&&!inn.inAt;
-  return needOut||needIn;
+  var R=reviewState();
+  return needOut||needIn||(R.due&&!R.done);
 }
 function employeeView(){
   var T=times(),now=new Date();
@@ -566,9 +567,14 @@ function claimedDone(ho){
   (S.shRows||[]).filter(function(x){return x.date===ho.date&&x.sh===sh}).forEach(function(x){Object.assign(m,x.done||{})});
   return m;
 }
-function verifyCard(){
+function reviewState(){
   var s=S.session,dir=s.sh==='m'?'n2m':'m2n',date=s.sh==='m'?prevDate():s.date,id=date+'_'+dir;
-  var ho=S.hos[id]||{};
+  var ho=S.hos[id]||{},at0=at(parseYmd(s.date),s.sh==='m'?600:1020);
+  return {s:s,dir:dir,date:date,id:id,ho:ho,reviewAt:at0,due:new Date()>=at0,done:!!ho.verifiedAt};
+}
+function verifyCard(){
+  var R=reviewState();if(!R.due) return null;
+  var s=R.s,dir=R.dir,date=R.date,id=R.id,ho=R.ho;
   var d=S.draft['ver'+id]=S.draft['ver'+id]||{verify:Object.assign({},ho.verified||{})};
   var hs={dir:dir,date:date};
   return h('div',{class:'card stack'},
@@ -631,9 +637,8 @@ function tick(){
     var acks=S.shiftDoc.acks||{},done=S.shiftDoc.done||{};
     var due=schedule().filter(function(t){var st=taskStart(S.session.date,S.session.sh,t.t);return now>=st&&now-st<=45*60000&&!acks[t.id]&&!done[t.id]});
     if(due.length){showOv('جه ميعاد مهمة',h('ul',null,due.map(function(t){return h('li',null,t.t+' — '+t.title)})),'استلمت التنبيه',function(){ackTasks(due.map(function(t){return t.id}));S.tab='tasks';rerender(true)});return}
-    if(S.session.sh==='m'&&now.getHours()*60+now.getMinutes()>=630&&!S.shiftDoc.sumAck&&S.loadedCfg){
-      var s=nightStats();
-      showOv('ملخص مهام شيفت النايت',s?[h('p',null,'نفذها: '+s.who+' · '+s.done.length+' من '+(s.done.length+s.miss.length)),s.miss.length?h('div',null,h('strong',null,'ما اتعملش:'),h('ul',null,s.miss.map(function(t){return h('li',null,t.t+' '+t.title)}))):h('p',null,'كل المهام اتعملت.')]:h('p',null,'مفيش تسجيل لشيفت النايت اللي فات.'),'تمام',function(){wr('shift',function(){return sb.from('shifts').update({sum_ack:iso()}).eq('id',myKey()).then(function(u){if(u.error) throw u.error})})});return}
+    var RV=reviewState();
+    if(RV.due&&!RV.done&&!S.alerted['rev']){S.alerted['rev']=1;showOv('وقت مراجعة مهام '+(S.session.sh==='m'?'النايت':'المورنينج'),h('p',null,'افتح صفحة المراجعة، وعلّم على كل مهمة: اتعملت أو ما اتعملتش.'),'افتح المراجعة',function(){S.tab='tasks';rerender(true)});return}
     var oid=myOutId(),ho=S.hos[oid];
     if(now>=T.handover&&!(ho&&ho.outAt)&&!S.alerted['out']){S.alerted['out']=1;showOv('وقت تسليم الشيفت',h('p',null,'الساعة '+hm(T.handover)+'. افتح شاشة التسليم وسجل اللي بتسلّمه.'),'افتح شاشة التسليم',function(){S.tab='ho';rerender(true)});return}
     var inn=S.hos[myInId()];
