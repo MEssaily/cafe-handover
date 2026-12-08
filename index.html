@@ -7,6 +7,11 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <meta name="theme-color" content="#1B6B52">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="مهام الكافيه">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -196,6 +201,7 @@ var DAYN=['الأحد','الاثنين','الثلاثاء','الأربعاء','�
 /* ---------- state ---------- */
 var SB_URL='https://xfxkprpxeyegtxgrpyqn.supabase.co',SB_KEY='sb_publishable_e1DL-EnkoMjUS5YcuVk-KA_bqFnwhPO';
 var sb=null;
+var VAPID_PUB='BHiuKHf5U0D1vSMzeubcMvYsn3GlC_mN9RzptxyoV3Pj2evPUdsxU4B33lyp08rCGMUfC_Smw9yhjCFP3T53AVA';
 var S={ready:false,needsSetup:false,fatal:null,reloads:[],cfgUn:null,canWrite:true,cfg:null,users:null,loadedCfg:false,timedOut:false,
   session:null,shiftDoc:null,hos:{},prevNight:[],tab:'tasks',mtab:'report',draft:{},uploading:0,
   repDate:(new Date().getHours()<5?ymd(addDays(new Date(),-1)):ymd(new Date())),rep:{shifts:[],hos:[]},
@@ -244,6 +250,7 @@ function startCfg(){
 }
 function startSession(){
   unsubAll();var s=S.session;if(!isEmp()) return;
+  ensurePush();
   wr('shift',async function(){
     var g=await sb.from('shifts').select('id').eq('id',myKey()).maybeSingle();
     if(g.error) throw g.error;
@@ -271,15 +278,43 @@ function doLock(msg){
   unsubAll();
   if(S.repSub){S.repSub.forEach(function(u){try{u()}catch(e){}});S.repSub=null}
   if(S.cfgUn){S.cfgUn();S.cfgUn=null}
-  S.cfg=null;S.loadedCfg=false;S.users=null;S.extras=[];S.extraSeen={};S.session=null;S.shiftDoc=null;saveSession(null);
+  S.cfg=null;S.loadedCfg=false;S.users=null;S.pushOn=false;S.extras=[];S.extraSeen={};S.session=null;S.shiftDoc=null;saveSession(null);
   try{sb.auth.signOut()}catch(e){}
   closeOv();S.loginMsg=msg||'';rerender(true);
 }
 function logout(){doLock('')}
-function loadUsers(){return fn({action:'list_users'}).then(function(r){S.users=r.users;rerender(true)}).catch(function(e){toast('تعذر تحميل الموظفين: '+e.message)})}
+function loadUsers(){return fn({action:'list_users'}).then(function(r){S.users=r.users;return sb.from('push_subscriptions').select('user_id').then(function(q){S.pushUsers={};(q.data||[]).forEach(function(x){S.pushUsers[x.user_id]=true});rerender(true)})}).catch(function(e){toast('تعذر تحميل الموظفين: '+e.message)})}
 
 /* ---------- boot ---------- */
+function urlB64(b){var p='='.repeat((4-b.length%4)%4),x=(b+p).replace(/-/g,'+').replace(/_/g,'/'),r=atob(x),o=new Uint8Array(r.length);for(var i=0;i<r.length;i++)o[i]=r.charCodeAt(i);return o}
+function pushSupported(){return 'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window}
+async function savePush(sub){var j=sub.toJSON();var r=await sb.rpc('claim_push',{p_endpoint:j.endpoint,p_p256dh:j.keys.p256dh,p_auth:j.keys.auth,p_ua:(navigator.userAgent||'').slice(0,200)});if(r.error) throw r.error}
+async function ensurePush(){
+  try{
+    if(!pushSupported()||Notification.permission!=='granted'||!isEmp()) return;
+    var reg=await navigator.serviceWorker.ready;
+    var sub=await reg.pushManager.getSubscription();
+    if(!sub) sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlB64(VAPID_PUB)});
+    await savePush(sub);S.pushOn=true;rerender();
+  }catch(e){S.pushErr=(e&&e.message)||String(e)}
+}
+async function enablePush(){
+  try{
+    var p=await Notification.requestPermission();
+    if(p!=='granted'){toast('لازم توافق على الإشعارات');rerender(true);return}
+    S.pushErr=null;await ensurePush();
+    toast(S.pushOn?'تم تفعيل الإشعارات':'تعذر التفعيل'+(S.pushErr?': '+S.pushErr:''));rerender(true);
+  }catch(e){toast('تعذر التفعيل: '+((e&&e.message)||e))}
+}
+function pushCard(){
+  if(S.pushOn) return h('div',{class:'row'},h('span',{class:'pill'},'الإشعارات مفعّلة'));
+  var ios=/iPhone|iPad|iPod/.test(navigator.userAgent);
+  if(!pushSupported()) return h('div',{class:'banner bad'},ios?'على iPhone: افتح الموقع في Safari، اضغط زر المشاركة ثم "إضافة إلى الشاشة الرئيسية"، وافتحه من الأيقونة اللي اتضافت، وبعدها فعّل الإشعارات.':'المتصفح ده مش بيدعم الإشعارات. استخدم Chrome أو Safari.');
+  if(Notification.permission==='denied') return h('div',{class:'banner bad'},'الإشعارات متقفلة للموقع. افتح إعدادات المتصفح أو الهاتف وفعّلها، وبعدها حدّث الصفحة.');
+  return h('div',{class:'card stack'},h('strong',null,'فعّل الإشعارات عشان توصلك مواعيد المهام حتى والموقع مقفول'),h('button',{class:'btn primary',onclick:enablePush},'فعّل الإشعارات'));
+}
 async function boot(){
+  try{if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function(){})}catch(e){}
   if(!window.supabase){S.ready=true;S.fatal='تعذر تحميل المكتبة. اتأكد من الإنترنت وحدّث الصفحة.';rerender();return}
   sb=window.supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true}});
   setTimeout(function(){if(!S.ready){S.timedOut=true;rerender()}},10000);
@@ -447,6 +482,7 @@ function tasksTab(){
   var list=schedule().slice().sort(function(a,b){return taskStart(S.session.date,S.session.sh,a.t)-taskStart(S.session.date,S.session.sh,b.t)});
   var nDone=list.filter(function(t){return done[t.id]}).length;
   var out=[];
+  out.push(pushCard());
   out.push(h('div',{class:'card stack'},h('div',{class:'row'},h('strong',null,'التقدم'),h('span',{class:'muted'},nDone+' من '+list.length)),h('div',{class:'bar'},h('i',{style:'width:'+(list.length?Math.round(nDone*100/list.length):0)+'%'}))));
   if((S.extras||[]).length) out.push(h('div',{class:'card stack'},h('h2',null,'مهام إضافية ليك النهارده'),
     S.extras.map(function(x){return h('div',{class:'hi row'},h('div',{class:'grow'},h('strong',null,x.title),x.note?h('div',{class:'muted'},x.note):null,x.done_at?h('span',{class:'pill'},'تم '+fmtT(x.done_at)):null),
@@ -861,7 +897,7 @@ function staffTab(){
         act({action:'create_user',username:u,name:f.name.trim(),pin:f.pin},'تمت الإضافة');
       }},'إضافة')),
     h('div',{class:'card'},h('h2',null,'الحسابات'),list.map(function(u){
-      return h('div',{class:'hi row'},h('div',{class:'grow'},h('strong',null,u.name),h('div',{class:'tiny',dir:'ltr',style:'text-align:right'},u.username+' · '+(u.role==='manager'?'مدير':'موظف')+(u.active===false?' · موقوف':''))),
+      return h('div',{class:'hi row'},h('div',{class:'grow'},h('strong',null,u.name),h('div',{class:'tiny',dir:'ltr',style:'text-align:right'},u.username+' · '+(u.role==='manager'?'مدير':'موظف')+(u.active===false?' · موقوف':'')+(u.role==='employee'?((S.pushUsers||{})[u.id]?' · الإشعارات مفعّلة':' · الإشعارات مش مفعّلة'):''))),
         u.role==='manager'?null:[
           h('button',{class:'btn small',onclick:function(){S.draft.reset=u.id;rerender(true)}},'تغيير الرقم'),
           h('button',{class:'btn small',onclick:function(){act({action:'set_active',id:u.id,active:u.active===false})}},u.active===false?'تفعيل':'إيقاف'),
