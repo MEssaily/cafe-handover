@@ -450,7 +450,7 @@ function tasksTab(){
   if((S.extras||[]).length) out.push(h('div',{class:'card stack'},h('h2',null,'مهام إضافية ليك النهارده'),
     S.extras.map(function(x){return h('div',{class:'hi row'},h('div',{class:'grow'},h('strong',null,x.title),x.note?h('div',{class:'muted'},x.note):null,x.done_at?h('span',{class:'pill'},'تم '+fmtT(x.done_at)):null),
       h('button',{class:'btn small'+(x.done_at?'':' primary'),disabled:!!x.done_at||!S.canWrite,onclick:function(){markExtra(x.id)}},x.done_at?'تم':'تم التنفيذ'))})));
-  if(S.session.sh==='m'&&now.getHours()*60+now.getMinutes()>=630) out.push(nightSummaryCard());
+  out.push(verifyCard());
   var inn=S.hos[myInId()];
   if(inn&&inn.outAt&&!inn.inAt) out.push(h('div',{class:'banner bad'},'فيه تسليم مستني استلامك. افتح تبويب التسليم.'));
   if(now>=T.handover&&!((S.hos[myOutId()]||{}).outAt)) out.push(h('div',{class:'banner bad'},'جه وقت تسليم الشيفت. افتح تبويب التسليم.'));
@@ -558,7 +558,6 @@ function receiveCard(id,ho){
         h('input',{class:'inp',placeholder:c.s==='miss'?'اكتب المشكلة (مطلوب)':'تعليق (اختياري)',value:c.c,oninput:function(e){c.c=e.target.value}}),
         photoBox(c.p,re));
     }),
-    verifyBlock(ho,d),
     h('label',{class:'f'},'ملاحظاتك على الشيفت اللي قبلك',h('textarea',{class:'inp',oninput:function(e){d.note=e.target.value}},d.note)),
     h('button',{class:'btn primary',disabled:!S.canWrite||S.uploading>0,onclick:function(){submitIn(id,d)}},'تأكيد الاستلام'));
 }
@@ -566,6 +565,19 @@ function claimedDone(ho){
   var sh=ho.dir==='m2n'?'m':'n',m={};
   (S.shRows||[]).filter(function(x){return x.date===ho.date&&x.sh===sh}).forEach(function(x){Object.assign(m,x.done||{})});
   return m;
+}
+function verifyCard(){
+  var s=S.session,dir=s.sh==='m'?'n2m':'m2n',date=s.sh==='m'?prevDate():s.date,id=date+'_'+dir;
+  var ho=S.hos[id]||{};
+  var d=S.draft['ver'+id]=S.draft['ver'+id]||{verify:Object.assign({},ho.verified||{})};
+  var hs={dir:dir,date:date};
+  return h('div',{class:'card stack'},
+    h('div',{class:'row'},h('h2',{class:'grow'},'راجع مهام '+(s.sh==='m'?'النايت اللي فات':'المورنينج')),ho.verifiedAt?h('span',{class:'pill'},'اتحفظت '+fmtT(ho.verifiedAt)):h('span',{class:'pill warn'},'مطلوبة')),
+    verifyBlock(hs,d),
+    h('button',{class:'btn primary',disabled:!S.canWrite,onclick:function(){
+      var v=Object.keys(d.verify).filter(function(k){return d.verify[k]}).reduce(function(o,k){o[k]=d.verify[k];return o},{});
+      patchHo(id,date,dir,{verified:v,verifiedBy:s.name,verifiedAt:iso()}).then(function(ok){if(ok){toast('تم حفظ المراجعة');rerender(true)}});
+    }},ho.verifiedAt?'تحديث المراجعة':'حفظ المراجعة'));
 }
 function verifyBlock(ho,d){
   var sh=ho.dir==='m2n'?'m':'n',claim=claimedDone(ho);
@@ -593,7 +605,7 @@ function submitIn(id,d){
     if(!c||!c.s){toast('اختار حالة كل بند: "'+items[i].title+'"');return}
     if(c.s==='miss'&&!(c.c||'').trim()&&!(c.p||[]).length){toast('اكتب المشكلة أو ارفع صورة للبند: "'+items[i].title+'"');return}}
   var s=S.session,ho=S.hos[id];
-  patchHo(id,ho.date,ho.dir,{inUser:s.username,inName:s.name,inAt:iso(),checks:d.checks,inNote:d.note,verified:Object.keys(d.verify||{}).filter(function(k){return d.verify[k]}).reduce(function(o,k){o[k]=d.verify[k];return o},{})}).then(function(ok){if(ok){toast('تم تسجيل الاستلام');delete S.draft['in'+id];rerender(true)}});
+  patchHo(id,ho.date,ho.dir,{inUser:s.username,inName:s.name,inAt:iso(),checks:d.checks,inNote:d.note}).then(function(ok){if(ok){toast('تم تسجيل الاستلام');delete S.draft['in'+id];rerender(true)}});
 }
 
 /* ---------- alerts (no dismiss, only acknowledge) ---------- */
@@ -669,7 +681,7 @@ function mismatch(dir,ho){
     agree:f(function(t){return r.done[t.id]&&ver[t.id]==='ok'}).length};
 }
 function mismatchBlock(dir,ho){
-  if(!ho.inAt) return null;
+  if(!ho.verifiedAt) return null;
   var m=mismatch(dir,ho);
   function lst(a){return h('ul',null,a.map(function(t){return h('li',null,t.t+' — '+t.title)}))}
   if(!m.r.docs.length) return h('div',{class:'banner bad'},'مفيش موظف سجّل دخول في الشيفت ده، والمستلم راجع المهام.');
@@ -695,7 +707,7 @@ function reportText(){
   [['m2n','تسليم المورنينج للنايت'],['n2m','تسليم النايت للمورنينج']].forEach(function(p){var r=hoReport(p[0]);
     L.push('');L.push(p[1]+': '+(r.ho&&r.ho.outAt?('سلّم '+r.ho.outName+' '+fmtT(r.ho.outAt)):'ما اتسلمش'));
     if(r.ho&&r.ho.outAt){L.push(r.ho.inAt?('استلم '+r.ho.inName+' '+fmtT(r.ho.inAt)):'لسه ما اتستلمش');if(r.ho.cash!==''&&r.ho.cash!=null) L.push('الكاش المكتوب: '+r.ho.cash);
-      if(r.bad.length) L.push('بنود مش مظبوطة: '+r.bad.join('، '));if(r.ho.inAt){var mm=mismatch(p[0],r.ho);if(mm.denied.length) L.push('مهام سجّلها المسلّم والمستلم قال ما اتعملتش: '+mm.denied.length);if(mm.unreviewed.length) L.push('مهام سجّلها المسلّم ولم يراجعها المستلم: '+mm.unreviewed.length);if(mm.verifiedOnly.length) L.push('مهام أكدها المستلم ولم يسجلها المسلّم: '+mm.verifiedOnly.length)}if(r.ho.outNote) L.push('ملاحظة المسلّم: '+r.ho.outNote);if(r.ho.inNote) L.push('ملاحظة المستلم: '+r.ho.inNote)}
+      if(r.bad.length) L.push('بنود مش مظبوطة: '+r.bad.join('، '));if(r.ho.verifiedAt){var mm=mismatch(p[0],r.ho);if(mm.denied.length) L.push('مهام سجّلها المسلّم والمستلم قال ما اتعملتش: '+mm.denied.length);if(mm.unreviewed.length) L.push('مهام سجّلها المسلّم ولم يراجعها المستلم: '+mm.unreviewed.length);if(mm.verifiedOnly.length) L.push('مهام أكدها المستلم ولم يسجلها المسلّم: '+mm.verifiedOnly.length)}if(r.ho.outNote) L.push('ملاحظة المسلّم: '+r.ho.outNote);if(r.ho.inNote) L.push('ملاحظة المستلم: '+r.ho.inNote)}
   });
   return L.join('\n');
 }
@@ -711,7 +723,7 @@ function shiftCard(sh){
 }
 function hoCard(dir,title){
   var r=hoReport(dir),ho=r.ho;
-  if(!ho||!ho.outAt) return h('div',{class:'card stack'},h('h2',null,title),h('div',{class:'banner bad'},'التسليم ما اتسجلش'));
+  if(!ho||!ho.outAt) return h('div',{class:'card stack'},h('h2',null,title),h('div',{class:'banner bad'},'التسليم ما اتسجلش'),ho?mismatchBlock(dir,ho):null);
   return h('div',{class:'card stack'},h('h2',null,title),
     h('div',{class:'muted'},'سلّم: '+ho.outName+' الساعة '+fmtT(ho.outAt)+(ho.cash!==''&&ho.cash!=null?' · الكاش: '+ho.cash:'')),
     r.notDel.length?h('div',{class:'banner'},'بنود المسلّم ما علّمش عليها: '+r.notDel.join('، ')):null,
@@ -788,7 +800,7 @@ function trkStat(row){
   var ts=row.sh==='m'?S.cfg.morning:S.cfg.night,total=ts.length;
   var done=ts.filter(function(t){return row.done[t.id]}).length;
   var ho=S.trk.hos[row.date+'_'+(row.sh==='m'?'m2n':'n2m')];
-  var rev=!!(ho&&ho.inAt),ver=(ho&&ho.verified)||{};
+  var rev=!!(ho&&ho.verifiedAt),ver=(ho&&ho.verified)||{};
   var conf=rev?ts.filter(function(t){return row.done[t.id]&&ver[t.id]==='ok'}).length:0;
   var den=rev?ts.filter(function(t){return row.done[t.id]&&ver[t.id]==='no'}).length:0;
   return {total:total,done:done,pct:total?Math.round(done*100/total):0,rev:rev,conf:conf,confPct:rev&&total?Math.round(conf*100/total):null,den:den};
